@@ -14,12 +14,24 @@ export type TeachingEntry = {
   label: string;
 };
 
+/** What a timetable block is, guessed from its title and note (see {@link guessKind}). */
+export type TimetableKind = "lesson" | "lab" | "exercise" | "seminar";
+
 export type TimetableEvent = {
   id?: string;
+  /** Stable identity for mirrors: upstream id when present, else teaching + start. */
+  uid: string;
   title: string;
   start: string;
   end: string;
   extCode?: string;
+  /** The teaching code (first part of `extCode`), what filters select on. */
+  teachingCode?: string;
+  /** `cod_modulo`: the module code shown before the title on corsi.unibo.it. */
+  moduleCode?: string;
+  cfu?: number;
+  note?: string;
+  kind: TimetableKind;
   docente?: string;
   teams?: string;
   location?: string;
@@ -228,6 +240,54 @@ export async function listTeachings(timetableUrl: string, year: string, curricul
   };
 }
 
+const KIND_PATTERNS: [TimetableKind, RegExp][] = [
+  ["lab", /\b(laborator\w*|lab|practical|pratic\w*|tirocini\w*|clerkship|skills?)\b/i],
+  ["exercise", /\b(esercitazion\w*|exercises?|tutorat\w*|tutorial)\b/i],
+  ["seminar", /\b(seminari?\w*|seminars?|journal club)\b/i],
+];
+
+/** Guess what a block is from its title and note. A guess: corsi.unibo.it has no type field. */
+export function guessKind(title: string, note = ""): TimetableKind {
+  const text = `${title} ${note}`;
+  for (const [kind, re] of KIND_PATTERNS) if (re.test(text)) return kind;
+  return "lesson";
+}
+
+function str(value: unknown): string | undefined {
+  if (typeof value === "string") return value.trim() || undefined;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return undefined;
+}
+
+/** Normalize one `@@orario_reale_json` row. Pure. */
+export function normalizeTimetableRow(item: unknown): TimetableEvent {
+  const obj = (item ?? {}) as Record<string, unknown>;
+  const title = str(obj.title) ?? "Untitled lesson";
+  const start = str(obj.start) ?? "";
+  const extCode = str(obj.extCode);
+  const teachingCode = extCode ? (extCode.split("|")[0] ?? "").trim() || undefined : undefined;
+  const note = str(obj.note);
+  const id = str(obj.id);
+  const cfu = typeof obj.cfu === "number" ? obj.cfu : Number.parseFloat(str(obj.cfu) ?? "");
+  return {
+    id,
+    uid: id ?? `${extCode ?? title}@${start}`,
+    title,
+    start,
+    end: str(obj.end) ?? "",
+    extCode,
+    teachingCode,
+    moduleCode: str(obj.cod_modulo),
+    cfu: Number.isFinite(cfu) ? cfu : undefined,
+    note,
+    kind: guessKind(title, note),
+    docente: str(obj.docente),
+    teams: str(obj.teams),
+    location: mapLocation(obj.aule),
+    raw: item
+  };
+}
+
 function mapLocation(aules: unknown): string | undefined {
   if (!Array.isArray(aules) || aules.length === 0) {
     return undefined;
@@ -282,20 +342,7 @@ export async function listEvents(input: {
 
   const selected = new Set((input.selectedTeachingCodes ?? []).map((x) => normalizeCode(x)).filter(Boolean));
 
-  const normalizedEvents: TimetableEvent[] = raw.map((item) => {
-    const obj = item as Record<string, unknown>;
-    return {
-      id: typeof obj.id === "string" ? obj.id : undefined,
-      title: typeof obj.title === "string" ? obj.title : "Untitled lesson",
-      start: typeof obj.start === "string" ? obj.start : "",
-      end: typeof obj.end === "string" ? obj.end : "",
-      extCode: typeof obj.extCode === "string" ? obj.extCode : undefined,
-      docente: typeof obj.docente === "string" ? obj.docente : undefined,
-      teams: typeof obj.teams === "string" ? obj.teams : undefined,
-      location: mapLocation(obj.aule),
-      raw: item
-    };
-  });
+  const normalizedEvents: TimetableEvent[] = raw.map(normalizeTimetableRow);
 
   const filtered = selected.size === 0
     ? normalizedEvents

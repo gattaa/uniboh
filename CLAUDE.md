@@ -68,6 +68,13 @@ and `sol-api-notes.md`.
 - **Secrets stay in memory.** Never persist `sesskey`/cookies to disk or log them. Never
   commit credentials or `.env`.
 
+## Library exports
+
+`package.json` `exports` publishes the service modules as subpaths (`uniboh/calendar`,
+`uniboh/almaesami`, …) for callers that import instead of speaking MCP (Wade). Keep those
+modules free of MCP/server imports, and keep their exported shapes stable; `prepare` builds
+`dist/` with declarations on git install.
+
 ## Commands
 
 ```bash

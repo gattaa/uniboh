@@ -187,6 +187,23 @@ automated. See [`sol-api-notes.md`](sol-api-notes.md).
 3. (optional) `unibo_calendar_list_teachings` to get teaching IDs to filter on.
 4. `unibo_calendar_get_events` or `unibo_calendar_get_ics` with `year`, `curriculum`, and optional teaching codes.
 
+## Use as a library
+
+The readers are also importable without the MCP server (used by Wade, which syncs the
+timetable and AlmaEsami into its own calendar). Install from git; `prepare` builds `dist/`:
+
+```ts
+import { listEvents, listTeachings } from "uniboh/calendar";
+import { getExamPlan } from "uniboh/almaesami";
+import { loginWithBrowser } from "uniboh/browser-auth"; // needs Chromium
+```
+
+Subpaths: `calendar`, `almaesami`, `rps`, `sol`, `sessions`, `browser-auth`. Every
+authenticated reader takes `cookies` per call, so the caller owns credentials (uniboh still
+never writes them to disk). Timetable events carry `uid` (stable mirror identity),
+`teachingCode`, `moduleCode`, `cfu`, `note` and `kind` (`lesson` | `lab` | `exercise` |
+`seminar`, guessed from title and note: corsi.unibo.it has no type field).
+
 ## Development
 
 ```bash

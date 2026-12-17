@@ -20,7 +20,8 @@
     "start": "node dist/server.js",
     "test": "node --import tsx --test src/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+    "prepublishOnly": "npm run typecheck && npm test && npm run build",
+    "prepare": "tsc -p tsconfig.json"
   },
   "keywords": [
     "mcp",
@@ -47,5 +48,33 @@
     "@types/node": "^25.6.0",
     "tsx": "^4.21.0",
     "typescript": "^6.0.2"
+  },
+  "exports": {
+    ".": "./dist/server.js",
+    "./calendar": {
+      "types": "./dist/calendar.d.ts",
+      "default": "./dist/calendar.js"
+    },
+    "./almaesami": {
+      "types": "./dist/almaesami.d.ts",
+      "default": "./dist/almaesami.js"
+    },
+    "./rps": {
+      "types": "./dist/rps.d.ts",
+      "default": "./dist/rps.js"
+    },
+    "./sol": {
+      "types": "./dist/sol.d.ts",
+      "default": "./dist/sol.js"
+    },
+    "./sessions": {
+      "types": "./dist/sessions.d.ts",
+      "default": "./dist/sessions.js"
+    },
+    "./browser-auth": {
+      "types": "./dist/browserAuth.d.ts",
+      "default": "./dist/browserAuth.js"
+    },
+    "./package.json": "./package.json"
   }
 }

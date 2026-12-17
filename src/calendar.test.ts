@@ -1,13 +1,15 @@
-import { test } from "node:test";
+import { describe, it, test } from "node:test";
 import assert from "node:assert/strict";
 
-import { academicMonths, chunkRange, eventsToIcs, toTimetableUrl, type TimetableEvent } from "./calendar.js";
+import { academicMonths, chunkRange, eventsToIcs, guessKind, normalizeTimetableRow, toTimetableUrl, type TimetableEvent } from "./calendar.js";
 
 function makeEvent(overrides: Partial<TimetableEvent> = {}): TimetableEvent {
   return {
     title: "Analisi Matematica",
     start: "2026-03-02T09:00:00+01:00",
     end: "2026-03-02T11:00:00+01:00",
+    uid: "u1",
+    kind: "lesson",
     raw: {},
     ...overrides
   };
@@ -105,4 +107,36 @@ test("toTimetableUrl keeps the page's own type/course and rejects unknown types"
   );
   assert.equal(toTimetableUrl("https://corsi.unibo.it/en/foo"), undefined);
   assert.equal(toTimetableUrl("https://example.com/laurea/x"), undefined);
+});
+
+describe("normalizeTimetableRow", () => {
+  it("keeps the upstream id as uid and splits the teaching code", () => {
+    const e = normalizeTimetableRow({
+      id: 123, title: "ANATOMIA UMANA II", start: "2027-03-01T09:00:00", end: "2027-03-01T11:00:00",
+      extCode: "00123|2", cod_modulo: "00123", cfu: "6", docente: "Mario Rossi",
+      aule: [{ des_risorsa: "Aula A", des_indirizzo: "Via Irnerio 48" }], note: ""
+    });
+    assert.equal(e.uid, "123");
+    assert.equal(e.teachingCode, "00123");
+    assert.equal(e.moduleCode, "00123");
+    assert.equal(e.cfu, 6);
+    assert.equal(e.kind, "lesson");
+    assert.equal(e.location, "Aula A, Via Irnerio 48");
+    assert.equal(e.note, undefined);
+  });
+
+  it("falls back to teaching + start for the uid", () => {
+    const e = normalizeTimetableRow({ title: "X", start: "2027-03-01T09:00:00", end: "2027-03-01T10:00:00", extCode: "9|1" });
+    assert.equal(e.uid, "9|1@2027-03-01T09:00:00");
+  });
+});
+
+describe("guessKind", () => {
+  it("spots labs, exercises and seminars in the title or the note", () => {
+    assert.equal(guessKind("LABORATORIO DI ISTOLOGIA"), "lab");
+    assert.equal(guessKind("Anatomy", "Practical — groups A-D"), "lab");
+    assert.equal(guessKind("Esercitazioni di biochimica"), "exercise");
+    assert.equal(guessKind("Seminario integrato"), "seminar");
+    assert.equal(guessKind("FISIOLOGIA UMANA"), "lesson");
+  });
 });
