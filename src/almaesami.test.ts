@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { parseExamPlan, parseExamHistory, parseMessages, parseAppelli } from "./almaesami.js";
+import { parseExamPlan, parseExamHistory, parseMessages, parseExamSessions, collapsedToggles } from "./almaesami.js";
 
 // Synthetic fixture mirroring the AlmaEsami "Riepilogo Esami" grid structure.
 // (Real student data is never committed.)
@@ -145,96 +145,93 @@ test("parseMessages skips rows without a subject", () => {
   assert.equal(messages.length, 0);
 });
 
-// --- Appelli (upcoming exam sessions) ---------------------------------------
-// NOTE: the appelli endpoint/grid is UNVERIFIED (behind SSO). These fixtures are
-// synthesized from the documented iceDataTblOutline structure and the
-// content-driven parser's contract — no real student data. The parser reads
-// fields by content, so these also assert its layout-independence.
+// --- Exam sessions (the "+" expansion) ---
+// Same markup as the live page (27 Dec 2026), with made-up exams, people and ids.
 
-test("parseAppelli extracts date, activity, examiner, type/mode, enrollment, bookable", () => {
-  const html = grid(
-    row([
-      "+",
-      "19/02/2026 09:30",
-      "84252 CHEMISTRY AND BIOCHEMISTRY (I.C.) (Cds. 6734)",
-      "CALICETI CRISTIANA",
-      "prova",
-      "Scritto",
-      "dal 01/02/2026 al 18/02/2026",
-      "prenota"
-    ])
-  );
-  const { entries } = parseAppelli(html);
-  assert.equal(entries.length, 1);
-  assert.deepEqual(entries[0], {
-    datetime: "19/02/2026 09:30",
-    code: "84252",
-    name: "CHEMISTRY AND BIOCHEMISTRY (I.C.)",
-    cds: "6734",
-    teacher: "CALICETI CRISTIANA",
-    type: "prova",
-    mode: "Scritto",
-    enrollmentOpens: "01/02/2026",
-    enrollmentCloses: "18/02/2026",
-    bookable: true
+const PLAN_URL = "https://almaesami.unibo.it/almaesami/studenti/attivitaFormativaPiano-list.htm?execution=e1s2";
+const PLAN = "/almaesami/studenti/attivitaFormativaPiano-list.htm?execution=e1s2&amp;";
+
+const planRow = (toggle: string, activity: string, action = "") => `<tr class="evidenza">
+  <td class="colonna">${toggle}</td><td class="colonna">2</td><td class="colonna">
+    ${activity}
+  </td><td class="colonna" title="MEDICINE">6734</td><td class="colonna">5</td><td class="colonna"></td><td class="colonna">${action}</td></tr>`;
+const toggle = (sign: string, idx: number) => `<a href="${PLAN}_eventId=toggle&amp;idx=${idx}" class="button">${sign}</a>`;
+const details = (rows: string) => `<tr class="riga1"><td></td><td colspan="6"><div><table><tbody>${rows}</tbody></table></div></td></tr>`;
+
+const EXPANDED = `<html><body><table class="iceDataTblOutline"><thead><tr><th></th></tr></thead><tbody>
+  ${planRow(`<span class="disabledbutton">+</span>`, "11111 - OLD EXAM")}
+  ${planRow(toggle("-", 1), "22222 - BODY SYSTEMS (I.C.)", `<a href="messaggioStudente.htm" class="button">Leggi</a>`)}
+  ${details(`<tr><td colspan="2">Elenco prove prenotate</td></tr>
+    <tr><td title="[id. prova 9001 - id. iscritto 7001]">
+      <div class="statoProvaPrenotata">
+        prenotato - 1 SESSION- Physiology-Anatomy
+      </div>
+      <div class="dataProvaPrenotata"> 20/01/2027 ore 09:00 </div>
+      <div class="noteProvaPrenotata"> <u>Note del docente</u>: Headcount on
+        20 January 2027. </div>
+    </td><td class="nowrap">
+      <a href="${PLAN}_eventId=segnala&amp;transizione=ritira&amp;idx=1&amp;idxProva=0" class="button">Ritira</a>
+    </td></tr>
+    <tr><td title="[id. prova 9002 - id. iscritto 7002]">
+      <div class="statoProvaPrenotata">prenotato - Anatomy - prova in itinere</div>
+      <div class="dataProvaPrenotata">07/01/2027 ore 09:00</div>
+    </td><td></td></tr>`)}
+  ${details(`<tr><td colspan="2"><b>Elenco prove disponibili per l'attività formativa</b></td></tr>
+    <tr class="riga1"><td>
+        2 SESSION- Physiology-Anatomy
+
+        ROSSI MARIO
+
+        <br> 17/02/2027 ore 09:00 <br> Iscrizioni da 01/12/2026 a 10/02/2027 <br>&nbsp;
+    </td><td><a href="${PLAN}_eventId=prenotaConProva&amp;idx=1&amp;idxProva=4" class="button">prenota</a></td></tr>
+    <tr class="riga1"><td>
+        Biochemistry (written exam) BIANCHI
+
+        ROSSI MARIO
+
+        <br> 22/03/2027 ore 08:45 <br> Iscrizioni da 01/02/2027 a 15/03/2027 <br>&nbsp;
+    </td><td></td></tr>`)}
+  <tr><td colspan="3"></td></tr>
+  ${planRow(toggle("+", 2), "33333 - MICROBES", `<a href="${PLAN}_eventId=prenota&amp;idx=2" class="button">prenota</a>`)}
+</tbody></table></body></html>`;
+
+test("parseExamSessions reads booked sessions with id, title, time and notes", () => {
+  const { booked } = parseExamSessions(EXPANDED, PLAN_URL);
+  const activity = { code: "22222", name: "BODY SYSTEMS (I.C.)", cds: "6734", status: "prenotato" };
+  assert.deepEqual(booked, [
+    { ...activity, id: "9001", title: "1 SESSION- Physiology-Anatomy", start: "2027-01-20T09:00", notes: "Headcount on 20 January 2027." },
+    { ...activity, id: "9002", title: "Anatomy - prova in itinere", start: "2027-01-07T09:00", notes: "" }
+  ]);
+});
+
+test("parseExamSessions reads available sessions with teacher and booking window", () => {
+  const { available } = parseExamSessions(EXPANDED, PLAN_URL);
+  assert.equal(available.length, 2);
+  assert.deepEqual(available[0], {
+    code: "22222", name: "BODY SYSTEMS (I.C.)", cds: "6734",
+    title: "2 SESSION- Physiology-Anatomy", teacher: "ROSSI MARIO", start: "2027-02-17T09:00",
+    enrollmentOpens: "2026-12-01", enrollmentCloses: "2027-02-10", bookable: true
   });
+  assert.equal(available[1].title, "Biochemistry (written exam) BIANCHI");
+  assert.equal(available[1].bookable, false);
 });
 
-test("parseAppelli is layout-independent (columns reordered)", () => {
-  // Same fields, shuffled column order — content-driven extraction still works.
-  const html = grid(
-    row([
-      "ROSSI MARIO",
-      "84280 MORPHOLOGY",
-      "Orale",
-      "27/06/2026 14:00",
-      "listaAperta",
-      "dal 01/06/2026 08:00 al 25/06/2026 23:59"
-    ])
-  );
-  const { entries } = parseAppelli(html);
-  assert.equal(entries.length, 1);
-  assert.deepEqual(entries[0], {
-    datetime: "27/06/2026 14:00",
-    code: "84280",
-    name: "MORPHOLOGY",
-    cds: "",
-    teacher: "ROSSI MARIO",
-    type: "listaAperta",
-    mode: "Orale",
-    enrollmentOpens: "01/06/2026 08:00",
-    enrollmentCloses: "25/06/2026 23:59",
-    bookable: false
-  });
+test("collapsedToggles only ever returns expand links, never booking or withdrawal", () => {
+  const found = collapsedToggles(EXPANDED, PLAN_URL);
+  assert.deepEqual([...found.keys()], ["2"]);
+  assert.match(found.get("2")!, /_eventId=toggle&idx=2$/);
+  const page = (href: string) => `<table class="iceDataTblOutline"><tr><td><a href="${href}">+</a></td></tr></table>`;
+  for (const href of [
+    `${PLAN}_eventId=segnala&amp;transizione=ritira&amp;idx=1&amp;idxProva=0`,
+    `${PLAN}_eventId=prenota&amp;idx=2`,
+    `${PLAN}_eventId=toggle&amp;idx=2&amp;transizione=ritira`,
+    `${PLAN}_eventId=toggle&amp;_eventId=prenota&amp;idx=2`,
+    "https://evil.example/almaesami/studenti/attivitaFormativaPiano-list.htm?execution=e1s1&_eventId=toggle&idx=2"
+  ]) {
+    assert.equal(collapsedToggles(page(href), PLAN_URL).size, 0, href);
+  }
 });
 
-test("parseAppelli does not mistake the enrollment window for the appello date", () => {
-  const { entries } = parseAppelli(
-    grid(row(["04/07/2026 10:00", "12345 ANATOMY", "BIANCHI L", "prova", "Orale", "dal 01/07/2026 al 03/07/2026"]))
-  );
-  assert.equal(entries[0].datetime, "04/07/2026 10:00");
-  assert.equal(entries[0].enrollmentOpens, "01/07/2026");
-});
-
-test("parseAppelli tolerates a missing enrollment window", () => {
-  const { entries } = parseAppelli(
-    grid(row(["10/09/2026 09:00", "C0233 PHILOSOPHY OF MEDICINE", "VERDI G", "prova", "Scritto"]))
-  );
-  assert.equal(entries[0].enrollmentOpens, "");
-  assert.equal(entries[0].enrollmentCloses, "");
-  assert.equal(entries[0].code, "C0233");
-});
-
-test("parseAppelli skips header/spacer rows without an activity", () => {
-  const html = grid(
-    "<tr><th>Data</th><th>Insegnamento</th><th>Docente</th><th>Tipo</th></tr>" +
-      row(["05/05/2026 09:00", "84276 CELLULAR BIOLOGY", "NERI A", "prova", "Orale"])
-  );
-  const { entries } = parseAppelli(html);
-  assert.equal(entries.length, 1);
-});
-
-test("parseAppelli throws on an expired/SSO session like the other readers", () => {
-  const expired = "<html><head><title>AlmaEsami - sessione scaduta</title></head><body>sessionExpired</body></html>";
-  assert.throws(() => parseAppelli(expired), /expired|scaduta|SSO/i);
+test("parseExamSessions throws on an expired session", () => {
+  assert.throws(() => parseExamSessions("<title>AlmaEsami - sessione scaduta</title>"), /expired|scaduta/i);
 });

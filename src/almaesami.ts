@@ -22,26 +22,6 @@ const EXAM_PLAN_PATH = "/almaesami/studenti/attivitaFormativaPiano-list.htm";
 const EXAM_HISTORY_PATH = "/almaesami/studenti/cronologia-list.htm";
 const MESSAGES_PATH = "/almaesami/studenti/messaggioStudente.htm";
 
-/**
- * Endpoint for the upcoming-appelli list (bookable exam sessions / "cerca
- * appelli").
- *
- * UNVERIFIED — unlike the three endpoints above, this path could NOT be
- * confirmed from a live session. Unauthenticated probing on 2026-07-08 showed
- * the AlmaEsami servlet gates the whole `/almaesami/studenti/` tree behind ADFS
- * SSO *before* routing: every `studenti/*.htm` name — real or invented — returns
- * `302 -> idp.unibo.it/adfs`, so the exact route name cannot be distinguished
- * without a valid `JSESSIONID` (which we don't have). This default follows the
- * documented `<entity>-list.htm` Spring Web Flow convention and the "prenota"
- * action the exam plan already exposes. A caller who knows the real route can
- * override it via the `path` argument (see the `almaesami_list_appelli` tool).
- *
- * The parser below is deliberately layout-independent (it identifies fields by
- * content, not fixed column offsets) precisely because the grid's column order
- * is likewise unverified.
- */
-const APPELLI_PATH = "/almaesami/studenti/appelloStudente-list.htm";
-
 export type ExamPlanEntry = {
   /** Course year the activity belongs to, e.g. "1". */
   year: string;
@@ -91,26 +71,37 @@ export type StudentMessage = {
   sender: string;
 };
 
-export type AppelloEntry = {
-  /** Exam-session (appello) date/time as shown, e.g. "19/02/2026 09:30". */
-  datetime: string;
-  /** Activity (insegnamento) code, e.g. "84252". */
+/** An exam session (appello / prova) of one activity on the exam plan. Times are Rome wall times. */
+export type ExamSession = {
+  /** Activity code, e.g. "84306". */
   code: string;
-  /** Activity name, e.g. "CHEMISTRY AND BIOCHEMISTRY (I.C.)". */
+  /** Activity name, e.g. "MICROBIOLOGY". */
   name: string;
-  /** Course-of-study (CdS) code when present, e.g. "6734". */
+  /** Course-of-study (CdS) code, e.g. "6734". */
   cds: string;
-  /** Examiner / lead teacher, e.g. "CALICETI CRISTIANA". */
+  /** The session's own title: which part or session it is, e.g. "Anatomy - prova in itinere". */
+  title: string;
+  /** "YYYY-MM-DDTHH:MM". */
+  start: string;
+};
+
+/** A session the student is booked on ("Elenco prove prenotate"). */
+export type BookedSession = ExamSession & {
+  /** AlmaEsami's "id. prova": stable identity, the same if the date moves. Empty if not shown. */
+  id: string;
+  /** Status as shown before the title, e.g. "prenotato". */
+  status: string;
+  /** The teacher's notes, when there are any. */
+  notes: string;
+};
+
+/** A session the student could book, now or later ("Elenco prove disponibili"). No id is shown. */
+export type AvailableSession = ExamSession & {
   teacher: string;
-  /** Appello type, e.g. "prova", "listaAperta". */
-  type: string;
-  /** Exam mode, e.g. "Scritto", "Orale", "Altro". */
-  mode: string;
-  /** Enrollment window opening as shown, e.g. "01/02/2026" (empty if absent). */
+  /** Booking window, "YYYY-MM-DD" (or with "THH:MM" when a time is shown); empty if absent. */
   enrollmentOpens: string;
-  /** Enrollment window closing as shown, e.g. "18/02/2026" (empty if absent). */
   enrollmentCloses: string;
-  /** True when the row exposes a "prenota" (book) action. We never book. */
+  /** True while the row has a "prenota" button. We never book. */
   bookable: boolean;
 };
 
@@ -256,86 +247,104 @@ export function parseMessages(html: string, url = ""): { messages: StudentMessag
   return { messages };
 }
 
-// --- Appelli (upcoming exam sessions) — content-driven, layout-independent ---
-//
-// The appelli grid's exact column order is UNVERIFIED (see APPELLI_PATH), so
-// rather than trust fixed offsets we recognise each field by its content shape.
-// This tolerates column reordering and optional columns across CdS/course
-// configurations.
+// --- Exam sessions (the "+" expansion of each exam-plan row) ---
 
-/** A date, optionally with an HH:MM time, as AlmaEsami renders them. */
-const DATE_RE = /\b\d{2}\/\d{2}\/\d{4}(?:\s+\d{2}:\d{2})?\b/;
-/** Enrollment window "dal <date> al <date>" (times optional). */
-const ENROLL_RE =
-  /\bdal\s+(\d{2}\/\d{2}\/\d{4}(?:\s+\d{2}:\d{2})?)\s+al\s+(\d{2}\/\d{2}\/\d{4}(?:\s+\d{2}:\d{2})?)/i;
-/** Appello type keywords (rendered variants of prova / listaAperta / appello). */
-const TYPE_RE = /\b(lista\s*aperta|listaAperta|prova\s+parziale|prova|appello)\b/i;
-/** Exam-mode keywords. */
-const MODE_RE = /\b(scritto\s+e\s+orale|scritto|orale|pratico|colloquio|altro)\b/i;
-/** Leading course-code token: a 4–6 digit code or a letter-prefixed code (C0233). */
-const CODE_TOKEN_RE = /^([0-9]{4,6}|[A-Z]{1,3}[0-9]{3,5})\b/;
+const DATE_TIME_RE = /(\d{2})\/(\d{2})\/(\d{4})(?:\s+(?:ore\s+)?(\d{2}:\d{2}))?/g;
 
-/** A cell that starts with a course code and carries an alphabetic name. */
-function looksLikeActivity(cell: string): boolean {
-  if (!CODE_TOKEN_RE.test(cell)) return false;
-  return /[A-Za-z]{3,}/.test(cell.replace(CODE_TOKEN_RE, ""));
+/** Every date in a text as "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM" ("20/01/2027 ore 09:00"). */
+function isoDates(text: string): string[] {
+  return [...text.matchAll(DATE_TIME_RE)].map(([, d, m, y, time]) => `${y}-${m}-${d}${time ? `T${time}` : ""}`);
 }
 
-/** A cell that looks like an examiner name: two+ all-caps tokens, no digits. */
-function looksLikeTeacher(cell: string): boolean {
-  return /^[A-ZÀ-Þ][A-ZÀ-Þ'.\-]*(?:\s+[A-ZÀ-Þ'.\-]+)+$/.test(cell);
-}
+const squash = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 /**
- * Parse the upcoming-appelli grid into one entry per exam session. Pure/testable.
+ * The expand links ("+") of the exam plan's collapsed rows, as row index -> href.
  *
- * Fields are extracted by content, not column position (the layout is
- * UNVERIFIED). Rows without a recognisable activity cell (headers, spacers) are
- * skipped. Strictly read-only: a "prenota" action only sets {@link
- * AppelloEntry.bookable}; nothing here books.
+ * SAFETY: on this page withdrawing ("_eventId=segnala&transizione=ritira") and booking
+ * ("prenota", "prenotaConProva") are plain GET links next to the toggles, and the
+ * confirmation is only client-side JavaScript. So a link counts only when it is exactly the
+ * plan page with `execution`, `_eventId=toggle` and a numeric `idx`, and nothing else.
  */
-export function parseAppelli(html: string): { entries: AppelloEntry[] } {
-  const entries: AppelloEntry[] = [];
-
-  for (const cells of readGridRows(html)) {
-    const activityCell = cells.find(looksLikeActivity);
-    if (!activityCell) {
-      continue;
+export function collapsedToggles(html: string, pageUrl: string): Map<string, string> {
+  const $ = load(html);
+  const out = new Map<string, string>();
+  $("table.iceDataTblOutline a[href]").each((_, a) => {
+    if (squash($(a).text()) !== "+") return;
+    const url = new URL($(a).attr("href") ?? "", pageUrl);
+    const q = url.searchParams;
+    const idx = q.get("idx") ?? "";
+    if (
+      url.origin === new URL(pageUrl).origin &&
+      url.pathname === EXAM_PLAN_PATH &&
+      [...q.keys()].sort().join() === "_eventId,execution,idx" &&
+      q.get("_eventId") === "toggle" &&
+      /^\d+$/.test(idx)
+    ) {
+      out.set(idx, url.toString());
     }
-    const { code, name, cds } = splitActivityWithCds(activityCell);
+  });
+  return out;
+}
 
-    const rowText = cells.join(" ");
-    const enroll = ENROLL_RE.exec(rowText);
+/** Parse the sessions shown under the expanded rows of the exam plan. Pure/testable. */
+export function parseExamSessions(html: string, url = ""): { booked: BookedSession[]; available: AvailableSession[] } {
+  readGridRows(html, url); // same expired-session and missing-grid errors as the other readers
+  const $ = load(html);
+  const booked: BookedSession[] = [];
+  const available: AvailableSession[] = [];
+  let activity: { code: string; name: string; cds: string } | null = null;
 
-    // Appello datetime: the first date-bearing cell that is neither the activity
-    // cell nor part of the "dal … al …" enrollment window.
-    let datetime = "";
-    for (const cell of cells) {
-      if (cell === activityCell || /\bdal\b/i.test(cell)) continue;
-      const m = DATE_RE.exec(cell);
-      if (m) {
-        datetime = m[0];
-        break;
+  $("table.iceDataTblOutline")
+    .first()
+    .find("> tbody > tr, > tr")
+    .each((_, tr) => {
+      const cells = $(tr).children("td");
+      if (cells.length >= 7) {
+        activity = { ...splitCodeAndNameDash(squash(cells.eq(2).text())), cds: squash(cells.eq(3).text()) };
+        return;
       }
-    }
+      if (!activity) return;
+      const owner = activity;
+      cells.find("table tr").each((_, row) => {
+        const cell = $(row).children("td").first();
 
-    const teacher = cells.find((c) => c !== activityCell && looksLikeTeacher(c)) ?? "";
+        if (cell.find(".dataProvaPrenotata").length) {
+          const [, status = "", title = ""] = /^(\S+) - (.*)$/.exec(squash(cell.find(".statoProvaPrenotata").text())) ?? [];
+          const start = isoDates(squash(cell.find(".dataProvaPrenotata").text()))[0];
+          if (!start) throw new Error(`Could not read the date of a booked session of ${owner.code}.`);
+          const notes = cell.find(".noteProvaPrenotata");
+          notes.find("u").first().remove(); // the "Note del docente" label
+          booked.push({
+            ...owner,
+            id: /id\. prova (\d+)/.exec(cell.attr("title") ?? "")?.[1] ?? "",
+            status,
+            title: title || squash(cell.find(".statoProvaPrenotata").text()),
+            start,
+            notes: squash(notes.text()).replace(/^:\s*/, "")
+          });
+          return;
+        }
 
-    entries.push({
-      datetime,
-      code,
-      name,
-      cds,
-      teacher,
-      type: (TYPE_RE.exec(rowText)?.[0] ?? "").trim(),
-      mode: (MODE_RE.exec(rowText)?.[0] ?? "").trim(),
-      enrollmentOpens: enroll?.[1] ?? "",
-      enrollmentCloses: enroll?.[2] ?? "",
-      bookable: /prenota/i.test(rowText)
+        // title, blank line, teacher <br> date <br> "Iscrizioni da … a …"
+        const lines = (cell.html() ?? "").split(/<br\s*\/?>/i).map((part) => load(part).text().replace(/\u00a0/g, " "));
+        const start = isoDates(squash(lines[1] ?? ""))[0];
+        if (!start) return; // the list's heading row
+        const [title = "", teacher = ""] = lines[0].split(/\n\s*\n/).map(squash).filter(Boolean);
+        const [enrollmentOpens = "", enrollmentCloses = ""] = isoDates(squash(lines[2] ?? ""));
+        available.push({
+          ...owner,
+          title,
+          teacher,
+          start,
+          enrollmentOpens,
+          enrollmentCloses,
+          bookable: $(row).find("a[href*='prenota']").length > 0
+        });
+      });
     });
-  }
 
-  return { entries };
+  return { booked, available };
 }
 
 async function fetchStudentPage(
@@ -388,25 +397,26 @@ export async function getMessages(input: {
 }
 
 /**
- * Fetch and parse the authenticated student's upcoming appelli (exam sessions).
- *
- * `path` defaults to {@link APPELLI_PATH} but is overridable because that route
- * is UNVERIFIED (see its doc comment). `unverified: true` is surfaced in the
- * result so callers/agents know this reader has not been confirmed against a
- * live session — an empty `entries` list may mean "no appelli" OR "wrong route
- * / unexpected grid". Read-only: never books.
+ * The exam sessions behind the exam plan: what the student is booked on, and what can be
+ * booked now or later. Opens the plan and follows each row's "+" link, one at a time (each
+ * answer carries the next flow token). Read-only: see {@link collapsedToggles}.
  */
-export async function getAppelli(input: {
+export async function getExamSessions(input: {
   cookies: string;
   baseUrl?: string;
-  path?: string;
-}): Promise<{
-  endpoint: string;
-  total: number;
-  entries: AppelloEntry[];
-  unverified: true;
-}> {
-  const { url, html } = await fetchStudentPage(input.path ?? APPELLI_PATH, input);
-  const { entries } = parseAppelli(html);
-  return { endpoint: url, total: entries.length, entries, unverified: true };
+}): Promise<{ endpoint: string; booked: BookedSession[]; available: AvailableSession[] }> {
+  let page = await fetchStudentPage(EXAM_PLAN_PATH, input);
+  if (!parseExamPlan(page.html, page.url).entries.length) throw new Error("The AlmaEsami exam plan came back empty.");
+
+  const opened = new Set<string>();
+  for (;;) {
+    const next = [...collapsedToggles(page.html, page.url)].find(([idx]) => !opened.has(idx));
+    if (!next) break;
+    opened.add(next[0]);
+    page = await fetchStudentPage(next[1], input);
+    if (collapsedToggles(page.html, page.url).has(next[0])) {
+      throw new Error(`AlmaEsami did not open the sessions of row ${next[0]} of the exam plan.`);
+    }
+  }
+  return { endpoint: page.url, ...parseExamSessions(page.html, page.url) };
 }

@@ -16,7 +16,7 @@ import {
   listTeachings,
   resolveTimetableUrl
 } from "./calendar.js";
-import { getExamPlan, getExamHistory, getMessages, getAppelli } from "./almaesami.js";
+import { getExamPlan, getExamHistory, getMessages, getExamSessions } from "./almaesami.js";
 import { getAttendanceRecords, getRegister } from "./rps.js";
 import { getCourseQuizzes, getQuizAttempts, getAttemptReview } from "./quiz.js";
 import { syncQuizBank } from "./quizBank.js";
@@ -907,37 +907,16 @@ server.registerTool(
     annotations: READONLY,
     title: "List AlmaEsami Appelli (Exam Sessions)",
     description:
-      "WORK IN PROGRESS. AlmaEsami has no standalone appelli page: sessions only appear per activity (an active \"+\" toggle / \"prenota\" button on the exam plan) once one is open for booking, and none were open when this was mapped. Until then this returns a WIP notice plus the activities the exam plan currently marks bookable — the confirmed signal for \"can I book exam X\". Read-only: it never books. Pass `path` to try an explicit route with the legacy grid parser.",
+      "The exam sessions on the AlmaEsami exam plan: `booked` (sessions the student is booked on, with the teacher's notes) and `available` (sessions that can be booked now or later, with their booking window; `bookable` = open right now). Read-only: it never books or withdraws.",
     inputSchema: {
       session_id: almaesamiSessionIdSchema,
       cookies: almaesamiCookiesSchema,
-      base_url: z.string().url().optional(),
-      path: z
-        .string()
-        .min(1)
-        .optional()
-        .describe(
-          "Explicit appelli route to fetch and parse with the legacy grid parser (there is no known standalone route yet)."
-        )
+      base_url: z.string().url().optional()
     }
   },
-  async ({ session_id, cookies: inputCookies, base_url, path }) => {
-    if (path) {
-      const data = await runCookieService("almaesami", session_id, inputCookies, base_url, (ctx) =>
-        getAppelli({ ...ctx, path })
-      );
-      return textResult(data as unknown as Record<string, unknown>);
-    }
-    // ponytail: WIP until a bookable activity exists to map the real per-activity appelli view.
-    const plan = await runCookieService("almaesami", session_id, inputCookies, base_url, (ctx) => getExamPlan(ctx));
-    const bookable = plan.entries.filter((e) => e.bookable);
-    return textResult({
-      status: "work_in_progress",
-      message:
-        "Appelli listing is not mapped yet: AlmaEsami only shows exam sessions per activity once one is open for booking. It will be mapped when appelli become available. Meanwhile, `bookable_activities` lists what the exam plan marks bookable right now.",
-      bookable_activities: bookable.map(({ code, name, year, cfu }) => ({ code, name, year, cfu })),
-      total_bookable: bookable.length
-    });
+  async ({ session_id, cookies: inputCookies, base_url }) => {
+    const data = await runCookieService("almaesami", session_id, inputCookies, base_url, (ctx) => getExamSessions(ctx));
+    return textResult(data as unknown as Record<string, unknown>);
   }
 );
 

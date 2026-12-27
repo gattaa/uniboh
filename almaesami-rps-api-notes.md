@@ -67,12 +67,21 @@ The generic `unibo_bootstrap_session` tool + a per-host session store is that sh
   `/almaesami/sessionExpired.htm` (`<title>… sessione scaduta</title>`). The readers detect
   both this and the SSO bounce and raise a clear "re-capture the cookie" error.
 
-- **Appelli (2026-10-13, logged in):** there is no standalone appelli list — the menu is only
-  Home (exam plan) / Notifications / Reservations, and `appelloStudente-list.htm` returns 500.
-  Availability is server-rendered into the exam-plan HTML (no XHR): per row, the `[0]` "+" toggle
-  is `span.disabledbutton` titled "There is no further information for this activity" and `[6]`
-  is empty when nothing is open; "Book an exam … outside the study plan" (`#ricercaPrenota`) is
-  disabled. Map the "+" expansion / prenota view once a row becomes bookable.
+- **Exam sessions (2026-12-27, logged in):** there is no standalone appelli list; sessions sit
+  under each exam-plan row. Column `[0]` is a `+` link when there is something to show
+  (`?execution=eNsN&_eventId=toggle&idx=<row>`), else `span.disabledbutton`. Following it returns the
+  plan with up to two extra `tr` under the row (rows stay open as you go), each with a nested table:
+  - **Booked** ("Elenco prove prenotate"): `td[title="[id. prova N - id. iscritto M]"]` with
+    `.statoProvaPrenotata` (`prenotato - <title>`), `.dataProvaPrenotata` (`20/01/2027 ore 09:00`),
+    `.noteProvaPrenotata` (teacher's notes, optional).
+  - **Available** ("Elenco prove disponibili…"): `<title>`, blank line, `<TEACHER>` `<br>` date `<br>`
+    `Iscrizioni da <date> a <date>`; a `prenota` link in the second cell while the window is open
+    (or `Compila questionario` until the course survey is filled in). No id is shown.
+  → `getExamSessions` / `almaesami_list_appelli`.
+- **Danger: withdrawing and booking are plain GET links** on the same page
+  (`_eventId=segnala&transizione=ritira…`, `_eventId=prenota…`); the "are you sure" is only
+  client-side JavaScript. Never follow a link here except through `collapsedToggles`.
+- The menu's "Prenotazioni" / "Reservations" is `cronologia-list.htm` (the exam history above).
 
 ### TODO (needs auth)
 

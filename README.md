@@ -150,11 +150,9 @@ authenticated `JSESSIONID`), or falls back to `ALMAESAMI_COOKIES`.
 - `almaesami_get_exam_history` — the exam history / cronologia (appello date, examiner,
   type/mode, status).
 - `almaesami_get_messages` — student messages (subject, sender, date, related appello).
-- `almaesami_list_appelli` — **work in progress.** AlmaEsami has no standalone appelli page:
-  sessions only appear per activity (active "+" toggle / "prenota" button on the exam plan) once
-  one is open for booking, and none were open when this was mapped (2026-10). Until then it returns
-  `status: "work_in_progress"` plus the activities the exam plan marks bookable. Optional `path`
-  fetches an explicit route with the legacy grid parser. Read-only; never books.
+- `almaesami_list_appelli` — the exam sessions on the exam plan: `booked` (your reservations, with
+  id, title, time and the teacher's notes) and `available` (bookable now or later, with the booking
+  window). Opens each activity's "+" and nothing else; never books or withdraws.
 - `rps_get_attendance_records` — recorded presences (date, subject, lecturer, duration).
 - `rps_get_register` — per-subject hours attended and attendance percentage.
 
@@ -194,7 +192,7 @@ timetable and AlmaEsami into its own calendar). Install from git; `prepare` buil
 
 ```ts
 import { listEvents, listTeachings } from "uniboh/calendar";
-import { getExamPlan } from "uniboh/almaesami";
+import { getExamSessions } from "uniboh/almaesami";
 import { loginWithBrowser } from "uniboh/browser-auth"; // needs Chromium
 ```
 

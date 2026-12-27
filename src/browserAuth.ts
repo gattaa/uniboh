@@ -47,6 +47,8 @@ export type BrowserLoginInput = {
   rpsUrl?: string;
   solUrl?: string;
   timeoutMs?: number;
+  /** Which services to log in to after the shared SSO step; default all. */
+  services?: ("almaesami" | "rps" | "sol")[];
 };
 
 export type VirtualeCaptured = { ok: true; sesskey: string; cookies: string; finalUrl: string };
@@ -323,6 +325,8 @@ const errorMessage = (err: unknown): string => (err instanceof Error ? err.messa
 export async function loginWithBrowser(input: BrowserLoginInput): Promise<BrowserLoginResult> {
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
+  const wants = (service: "almaesami" | "rps" | "sol") => !input.services || input.services.includes(service);
+  const skipped: ServiceFailure = { ok: false, error: "Not requested." };
   const browser = await chromium.launch({ headless: true });
 
   try {
@@ -336,8 +340,8 @@ export async function loginWithBrowser(input: BrowserLoginInput): Promise<Browse
       virtuale = { ok: false, error: errorMessage(err) };
     }
 
-    let almaesami: CookieCaptured | ServiceFailure;
-    try {
+    let almaesami: CookieCaptured | ServiceFailure = skipped;
+    if (wants("almaesami")) try {
       almaesami = await captureCookieService(
         page,
         context,
@@ -349,15 +353,15 @@ export async function loginWithBrowser(input: BrowserLoginInput): Promise<Browse
       almaesami = { ok: false, error: errorMessage(err) };
     }
 
-    let rps: CookieCaptured | ServiceFailure;
-    try {
+    let rps: CookieCaptured | ServiceFailure = skipped;
+    if (wants("rps")) try {
       rps = await captureCookieService(page, context, input.rpsUrl ?? DEFAULT_RPS_URL, timeoutMs, isRpsAuthExpired);
     } catch (err) {
       rps = { ok: false, error: errorMessage(err) };
     }
 
-    let sol: CookieCaptured | ServiceFailure;
-    try {
+    let sol: CookieCaptured | ServiceFailure = skipped;
+    if (wants("sol")) try {
       sol = await captureCookieService(page, context, input.solUrl ?? DEFAULT_SOL_URL, timeoutMs, isSolAuthExpired);
     } catch (err) {
       sol = { ok: false, error: errorMessage(err) };
